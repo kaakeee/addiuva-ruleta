@@ -926,3 +926,115 @@ func TestEnsureRestoredOnExitGuaranteesDesktopShell(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultNumbersOnlyAndPasswordUpdate(t *testing.T) {
+	def := defaultAppState()
+	if def.Config.ShowNames {
+		t.Fatalf("expected defaultAppState ShowNames=false (numbers only), got true")
+	}
+	if def.Config.CfgVer != 2 {
+		t.Fatalf("expected defaultAppState CfgVer=2, got %d", def.Config.CfgVer)
+	}
+
+	dir := t.TempDir()
+	dataFilePath = filepath.Join(dir, "datos-sorteo-addiuva.json")
+	backupFilePath = filepath.Join(dir, "datos-sorteo-addiuva.bak.json")
+	csvFilePath = filepath.Join(dir, "inscriptos-addiuva.csv")
+
+	// 1. Archivo previo v1.0.14 (sin cfgVer y con showNames:true) debe migrar por única vez a showNames:false
+	v14JSON := `{
+	  "employees":[{"dni":"35123456","nombre":"Sofía González","numero":1,"checkin":"2026-12-10T10:00:00Z","premio":null,"ausente":false}],
+	  "roster":[],
+	  "prizes":[],
+	  "draws":[],
+	  "seq":1,
+	  "dupes":0,
+	  "config":{"adminPass":"2026","removeWinners":true,"showNames":true,"rosterOnly":false,"sound":true,"lockExplorer":true}
+	}`
+	if err := os.WriteFile(dataFilePath, []byte(v14JSON), 0644); err != nil {
+		t.Fatal(err)
+	}
+	loadStateFromDisk()
+	if currentState.Config.ShowNames {
+		t.Fatalf("expected legacy v1.0.14 state to migrate ShowNames to false by default")
+	}
+	if currentState.Config.CfgVer != 2 {
+		t.Fatalf("expected migrated state CfgVer=2, got %d", currentState.Config.CfgVer)
+	}
+	if len(currentState.Employees) != 1 || currentState.Employees[0].Nombre != "Sofía González" {
+		t.Fatalf("expected employees preserved during migration, got %#v", currentState.Employees)
+	}
+
+	// 2. Cambiar contraseña de admin de 2026 a otra (ej. 4815) y opcionalmente activar showNames con cfgVer=2 debe persistir
+	authorizedQuit = false
+	var quitCalled atomic.Bool
+	subFS, err := fs.Sub(embeddedFiles, "prototipo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := buildHTTPMuxWithShell(subFS, "", nil, func(kmd *exec.Cmd) {
+		quitCalled.Store(true)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	updatedJSON := `{
+	  "employees":[{"dni":"35123456","nombre":"Sofía González","numero":1,"checkin":"2026-12-10T10:00:00Z","premio":null,"ausente":false}],
+	  "roster":[],
+	  "prizes":[],
+	  "draws":[],
+	  "seq":1,
+	  "dupes":0,
+	  "config":{"adminPass":"4815","removeWinners":true,"showNames":true,"rosterOnly":false,"sound":true,"lockExplorer":true,"cfgVer":2}
+	}`
+	resSave, err := http.Post(srv.URL+"/api/state", "application/json", strings.NewReader(updatedJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resSave.Body.Close()
+	if resSave.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK updating adminPass & showNames, got %d", resSave.StatusCode)
+	}
+
+	loadStateFromDisk()
+	if currentState.Config.AdminPass != "4815" {
+		t.Fatalf("expected persisted AdminPass=4815, got %q", currentState.Config.AdminPass)
+	}
+	if !currentState.Config.ShowNames {
+		t.Fatalf("expected explicit ShowNames=true with cfgVer=2 to stay true after reload")
+	}
+
+	// La pass vieja (2026) ya no debe permitir salir; la nueva (4815) sí
+	resOldQuit, err := http.Post(srv.URL+"/api/quit", "application/json", strings.NewReader(`{"password":"2026"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resOldQuit.Body.Close()
+	if resOldQuit.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected old password 2026 to be rejected with 403, got %d", resOldQuit.StatusCode)
+	}
+
+	resNewQuit, err := http.Post(srv.URL+"/api/quit", "application/json", strings.NewReader(`{"password":"4815"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resNewQuit.Body.Close()
+	if resNewQuit.StatusCode != http.StatusOK {
+		t.Fatalf("expected new password 4815 to succeed with 200, got %d", resNewQuit.StatusCode)
+	}
+
+	// 3. Verificar HTML embebido incluye el teclado numérico #cfg-pass-numpad
+	resHTML, err := http.Get(srv.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resHTML.Body.Close()
+	htmlBytes, err := io.ReadAll(resHTML.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := string(htmlBytes)
+	if !strings.Contains(html, `id="cfg-pass-numpad"`) {
+		t.Fatalf("expected embedded index.html to contain #cfg-pass-numpad")
+	}
+}

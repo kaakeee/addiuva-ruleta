@@ -64,6 +64,7 @@ type AppConfig struct {
 	RosterOnly    bool   `json:"rosterOnly"`
 	Sound         bool   `json:"sound"`
 	LockExplorer  *bool  `json:"lockExplorer,omitempty"`
+	CfgVer        int    `json:"cfgVer,omitempty"`
 }
 
 func boolPtr(v bool) *bool {
@@ -250,10 +251,11 @@ func defaultAppState() AppState {
 		Config: AppConfig{
 			AdminPass:     "2026",
 			RemoveWinners: true,
-			ShowNames:     true,
+			ShowNames:     false,
 			RosterOnly:    false,
 			Sound:         true,
 			LockExplorer:  boolPtr(true),
+			CfgVer:        2,
 		},
 	}
 }
@@ -269,6 +271,9 @@ func normalizeLoadedState(st AppState) AppState {
 	if st.Config.LockExplorer == nil {
 		st.Config.LockExplorer = boolPtr(true)
 	}
+	if st.Config.CfgVer < 2 {
+		st.Config.CfgVer = 2
+	}
 	if st.Employees == nil {
 		st.Employees = []Employee{}
 	}
@@ -282,19 +287,25 @@ func normalizeLoadedState(st AppState) AppState {
 	return st
 }
 
-func readStateJSONFile(path string) (AppState, bool) {
+func readStateJSONFile(path string) (AppState, bool, bool) {
 	if path == "" {
-		return AppState{}, false
+		return AppState{}, false, false
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
-		return AppState{}, false
+		return AppState{}, false, false
 	}
 	var st AppState
 	if err := json.Unmarshal(raw, &st); err != nil {
-		return AppState{}, false
+		return AppState{}, false, false
 	}
-	return normalizeLoadedState(st), true
+	migrated := false
+	if st.Config.CfgVer < 2 {
+		st.Config.ShowNames = false
+		st.Config.CfgVer = 2
+		migrated = true
+	}
+	return normalizeLoadedState(st), true, migrated
 }
 
 func isDirWritable(dir string) bool {
@@ -354,11 +365,14 @@ func resolveDataDir(exeDir, tempDir, localAppData string) string {
 func loadStateFromDisk() {
 	mu.Lock()
 	defer mu.Unlock()
-	if st, ok := readStateJSONFile(dataFilePath); ok {
+	if st, ok, migrated := readStateJSONFile(dataFilePath); ok {
 		currentState = st
+		if migrated {
+			_ = saveStateLocked(false)
+		}
 		return
 	}
-	if bak, ok := readStateJSONFile(backupFilePath); ok {
+	if bak, ok, _ := readStateJSONFile(backupFilePath); ok {
 		currentState = bak
 		_ = saveStateLocked(false)
 		return

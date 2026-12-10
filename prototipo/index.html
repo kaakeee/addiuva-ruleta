@@ -345,11 +345,17 @@
           <div class="card panel">
             <h3>Seguridad y Kiosco Windows</h3>
             <div class="stack">
-              <div class="field">
+              <div class="field" id="cfg-pass-field">
                 <label for="cfg-pass">Contraseña de Administrador (para desbloquear o cerrar la App)</label>
                 <div class="row">
-                  <input class="input" id="cfg-pass" type="text" maxlength="20" placeholder="Ej: 2026" />
-                  <button class="btn btn-primary btn-sm" id="cfg-pass-save">Guardar</button>
+                  <input class="input" id="cfg-pass" type="text" inputmode="none" readonly maxlength="20" placeholder="Ej: 2026" autocomplete="off" />
+                  <button type="button" class="btn btn-primary btn-sm" id="cfg-pass-save">Guardar</button>
+                </div>
+                <div class="auth-numpad cfg-numpad" id="cfg-pass-numpad" hidden aria-label="Teclado numérico para contraseña de administrador">
+                  <button type="button" data-pkey="1">1</button><button type="button" data-pkey="2">2</button><button type="button" data-pkey="3">3</button>
+                  <button type="button" data-pkey="4">4</button><button type="button" data-pkey="5">5</button><button type="button" data-pkey="6">6</button>
+                  <button type="button" data-pkey="7">7</button><button type="button" data-pkey="8">8</button><button type="button" data-pkey="9">9</button>
+                  <button type="button" data-pkey="CLEAR">Vaciar</button><button type="button" data-pkey="0">0</button><button type="button" data-pkey="BACK">⌫</button>
                 </div>
               </div>
               <label class="switch"><span>Quitar ganadores de la ruleta<small>Evita que la misma persona salga ganadora dos veces</small></span><input type="checkbox" id="cfg-remove" /></label>

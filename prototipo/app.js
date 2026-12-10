@@ -39,10 +39,11 @@
       config: {
         adminPass: '2026',
         removeWinners: true,
-        showNames: true,
+        showNames: false,
         rosterOnly: false,
         sound: true,
-        lockExplorer: true
+        lockExplorer: true,
+        cfgVer: 2
       }
     };
   }
@@ -52,6 +53,10 @@
     s.prizes = [];
     if (!Array.isArray(s.draws)) s.draws = [];
     if (typeof s.config.lockExplorer !== 'boolean') s.config.lockExplorer = true;
+    if (!s.config.cfgVer || s.config.cfgVer < 2) {
+      s.config.showNames = false;
+      s.config.cfgVer = 2;
+    }
     return s;
   }
 
@@ -102,8 +107,9 @@
         const hadLegacyPrizes = Array.isArray(s.prizes) && s.prizes.length > 0;
         const missingDraws = !Array.isArray(s.draws);
         const missingLockExplorer = typeof s.config.lockExplorer !== 'boolean';
+        const oldCfgVer = !s.config.cfgVer || s.config.cfgVer < 2;
         const norm = normalizeState(s);
-        if (hadLegacyPrizes || missingDraws || missingLockExplorer) {
+        if (hadLegacyPrizes || missingDraws || missingLockExplorer || oldCfgVer) {
           try { localStorage.setItem(KEY, JSON.stringify(norm)); } catch (_) { /* ignore */ }
         }
         return norm;
@@ -1179,7 +1185,9 @@
     }).join('') : '<tr class="empty-row"><td colspan="5">Todavía no hay personas inscriptas</td></tr>';
 
     const cfg = state.config;
-    if (document.activeElement !== $('#cfg-pass')) $('#cfg-pass').value = cfg.adminPass || '2026';
+    const passPadEl = $('#cfg-pass-numpad');
+    const editingPass = document.activeElement === $('#cfg-pass') || (passPadEl && !passPadEl.hidden);
+    if (!editingPass) $('#cfg-pass').value = cfg.adminPass || '2026';
     $('#cfg-remove').checked = !!cfg.removeWinners;
     $('#cfg-names').checked = !!cfg.showNames;
     $('#cfg-roster-only').checked = !!cfg.rosterOnly;
@@ -1316,7 +1324,7 @@
   }
   applyOskMode($('#toggle-osk').checked);
   // Sacar las teclas táctiles del orden Tab para que el teclado Bluetooth navegue sin vueltas
-  $$('#osk button, #auth-numpad button').forEach((b) => { b.tabIndex = -1; });
+  $$('#osk button, #auth-numpad button, #cfg-pass-numpad button').forEach((b) => { b.tabIndex = -1; });
 
   $('#osk').addEventListener('mousedown', (e) => {
     if (e.target.closest('button')) e.preventDefault();
@@ -1726,6 +1734,7 @@
 
   function setView(name) {
     if (!['kiosco', 'pantalla', 'admin'].includes(name)) name = 'kiosco';
+    if (name !== 'admin') closeCfgPassNumpad({ revert: true });
     $$('.tab').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.view === name)));
     $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${name}`));
     document.body.classList.toggle('in-admin', name === 'admin');
@@ -1955,16 +1964,164 @@
   $('#sim-10').addEventListener('click', () => simulateParticipants(10));
   $('#sim-50').addEventListener('click', () => simulateParticipants(50));
 
-  $('#cfg-pass').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      $('#cfg-pass-save').click();
+  let passReplaceOnNextKey = false;
+  let passJustOpened = false;
+
+  function setCfgPassReplaceArmed(armed) {
+    const inp = $('#cfg-pass');
+    passReplaceOnNextKey = Boolean(armed && inp && inp.value.length > 0);
+    if (inp) inp.classList.toggle('pass-replace', passReplaceOnNextKey);
+  }
+
+  function openCfgPassNumpad({ armReplace = false } = {}) {
+    const padEl = $('#cfg-pass-numpad');
+    const inp = $('#cfg-pass');
+    if (!padEl || !inp) return;
+    const wasHidden = padEl.hidden;
+    padEl.hidden = false;
+    inp.classList.add('focused');
+    if (wasHidden || armReplace) {
+      setCfgPassReplaceArmed(true);
+      passJustOpened = true;
+      requestAnimationFrame(() => {
+        if (!padEl.hidden) {
+          padEl.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+        }
+      });
+    }
+  }
+
+  function closeCfgPassNumpad({ revert = true } = {}) {
+    const padEl = $('#cfg-pass-numpad');
+    const inp = $('#cfg-pass');
+    if (!padEl || !inp) return;
+    const wasOpen = !padEl.hidden;
+    padEl.hidden = true;
+    inp.classList.remove('focused');
+    setCfgPassReplaceArmed(false);
+    passJustOpened = false;
+    if (revert && wasOpen) {
+      inp.value = state.config.adminPass || '2026';
+    }
+  }
+
+  $('#cfg-pass').addEventListener('focus', () => {
+    openCfgPassNumpad({ armReplace: $('#cfg-pass-numpad').hidden });
+  });
+  $('#cfg-pass').addEventListener('click', () => {
+    if ($('#cfg-pass-numpad').hidden) {
+      openCfgPassNumpad({ armReplace: true });
+      passJustOpened = false;
+    } else if (passJustOpened) {
+      passJustOpened = false;
+    } else {
+      setCfgPassReplaceArmed(false);
     }
   });
+
+  $('#cfg-pass-numpad').addEventListener('mousedown', (e) => {
+    if (e.target.closest('button')) e.preventDefault();
+  });
+  $('#cfg-pass-numpad').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-pkey]');
+    if (!b) return;
+    ac();
+    passJustOpened = false;
+    const k = b.dataset.pkey;
+    const inp = $('#cfg-pass');
+    if (k === 'CLEAR') {
+      inp.value = '';
+      setCfgPassReplaceArmed(false);
+    } else if (k === 'BACK') {
+      if (passReplaceOnNextKey) {
+        inp.value = '';
+        setCfgPassReplaceArmed(false);
+      } else {
+        inp.value = inp.value.slice(0, -1);
+      }
+    } else if (passReplaceOnNextKey) {
+      inp.value = k;
+      setCfgPassReplaceArmed(false);
+    } else if (inp.value.length < 20) {
+      inp.value += k;
+    }
+    inp.focus({ preventScroll: true });
+  });
+
+  $('#cfg-pass').addEventListener('keydown', (e) => {
+    const inp = $('#cfg-pass');
+    const k = e.key;
+    if (k === 'Enter') {
+      e.preventDefault();
+      $('#cfg-pass-save').click();
+      return;
+    }
+    if (k === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeCfgPassNumpad({ revert: true });
+      inp.blur();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && (k === 'a' || k === 'A')) {
+      e.preventDefault();
+      setCfgPassReplaceArmed(true);
+      return;
+    }
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (k === 'Tab') return;
+    if (k === 'Backspace' || k === 'Delete') {
+      e.preventDefault();
+      passJustOpened = false;
+      if (passReplaceOnNextKey) {
+        inp.value = '';
+        setCfgPassReplaceArmed(false);
+      } else {
+        inp.value = inp.value.slice(0, -1);
+      }
+      return;
+    }
+    if (k === 'ArrowLeft' || k === 'ArrowRight') {
+      passJustOpened = false;
+      setCfgPassReplaceArmed(false);
+      return;
+    }
+    if (k.length === 1 && k !== ' ') {
+      e.preventDefault();
+      passJustOpened = false;
+      if ($('#cfg-pass-numpad').hidden) openCfgPassNumpad({ armReplace: false });
+      if (passReplaceOnNextKey) {
+        inp.value = k;
+        setCfgPassReplaceArmed(false);
+      } else if (inp.value.length < 20) {
+        inp.value += k;
+      }
+    }
+  });
+
+  document.addEventListener('mousedown', (e) => {
+    const padEl = $('#cfg-pass-numpad');
+    const fieldEl = $('#cfg-pass-field');
+    if (!padEl || padEl.hidden || !fieldEl) return;
+    if (!fieldEl.contains(e.target)) {
+      closeCfgPassNumpad({ revert: true });
+    }
+  });
+  document.addEventListener('focusin', (e) => {
+    const padEl = $('#cfg-pass-numpad');
+    const fieldEl = $('#cfg-pass-field');
+    if (!padEl || padEl.hidden || !fieldEl) return;
+    if (e.target && !fieldEl.contains(e.target)) {
+      closeCfgPassNumpad({ revert: true });
+    }
+  });
+
   $('#cfg-pass-save').addEventListener('click', () => {
     const v = $('#cfg-pass').value.trim();
     if (v.length < 3) return toast('La contraseña debe tener al menos 3 caracteres');
     state.config.adminPass = v;
+    closeCfgPassNumpad({ revert: false });
+    $('#cfg-pass').blur();
     save();
     toast(`Contraseña actualizada: ${v}`);
   });
